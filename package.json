@@ -1,0 +1,19 @@
+{
+  "name": "agendamento-clientes",
+  "private": true,
+  "version": "0.1.0",
+  "workspaces": [
+    "apps/web",
+    "apps/api",
+    "packages/shared",
+    "packages/validation",
+    "packages/types"
+  ],
+  "scripts": {
+    "lint": "npm run lint -ws --if-present",
+    "typecheck": "npm run typecheck -ws --if-present",
+    "test": "npm run test -ws --if-present",
+    "build": "npm run build -ws --if-present"
+  },
+  "devDependencies": {}
+}

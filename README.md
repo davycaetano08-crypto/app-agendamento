@@ -21,13 +21,22 @@ Plataforma multi-tenant para empresas de limpeza de fossas (MVP em etapas).
 npm install
 ```
 
-## Comandos
+## Comandos (raiz)
 
 ```bash
 npm run lint
 npm run typecheck
 npm run test
 npm run build
+```
+
+### Windows (observação)
+
+Se os scripts da raiz falharem ao chamar `npm` em subprocessos, use `npm.cmd` no PowerShell/CMD ou garanta que `C:\Program Files\nodejs` está no `PATH`. Alternativamente, rode por workspace:
+
+```bash
+npm.cmd run lint -w @app/api
+npm.cmd run lint -w @app/web
 ```
 
 ## Desenvolvimento
@@ -37,4 +46,5 @@ npm run build
 
 ## Status
 
-- Etapa 0 (fundação): estrutura inicial criada (em andamento).
+- Etapa 0 (fundação): estrutura inicial criada; lint/typecheck/build básicos ok nos workspaces (validado localmente).
+- Próxima: Etapa 1 (SaaS, autenticação e organizações) conforme `Agents.md` e `specsheet-inicial.md`.

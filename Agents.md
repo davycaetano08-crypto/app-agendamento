@@ -4,7 +4,6 @@
 
 This repository contains the development of a multi-tenant SaaS platform for septic tank cleaning companies.
 
-this is just a test
 
 The platform is designed to manage:
 

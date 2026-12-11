@@ -13,8 +13,8 @@
     "test:watch": "jest --watch",
     "test:cov": "jest --coverage",
     "prisma": "prisma",
-    "migration:generate": "echo \"use prisma or typeorm later\"",
-    "migration:run": "echo \"use prisma or typeorm later\""
+    "migration:generate": "prisma migrate dev",
+    "migration:run": "prisma migrate deploy"
   },
   "dependencies": {
     "@nestjs/common": "^10.0.0",

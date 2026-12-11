@@ -6,7 +6,7 @@ import {
 } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import * as bcrypt from 'bcryptjs';
-import { randomUUID } from 'crypto';
+import { Prisma } from '../../generated/prisma/client';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { isValidCnpj, normalizeCnpj } from '../../common/utils/cnpj';
 import { validatePasswordStrength } from '../../common/utils/password';
@@ -26,17 +26,15 @@ export class AuthService {
       throw new BadRequestException('CNPJ inválido');
     }
 
-    for (const org of this.prisma.db.organizations.values()) {
-      if (org.cnpj === cnpj) {
-        throw new ConflictException('CNPJ já cadastrado');
-      }
+    const existingOrg = await this.prisma.organization.findUnique({ where: { cnpj } });
+    if (existingOrg) {
+      throw new ConflictException('CNPJ já cadastrado');
     }
 
     const emailLower = dto.adminEmail.toLowerCase();
-    for (const user of this.prisma.db.users.values()) {
-      if (user.email === emailLower) {
-        throw new ConflictException('E-mail do administrador já cadastrado');
-      }
+    const existingUser = await this.prisma.user.findUnique({ where: { email: emailLower } });
+    if (existingUser) {
+      throw new ConflictException('E-mail do administrador já cadastrado');
     }
 
     const pwdError = validatePasswordStrength(dto.adminPassword);
@@ -45,77 +43,73 @@ export class AuthService {
     }
 
     const passwordHash = await bcrypt.hash(dto.adminPassword, 12);
-    const orgId = randomUUID();
-    const userId = randomUUID();
-    const memberId = randomUUID();
 
-    const org = {
-      id: orgId,
-      legalName: dto.legalName,
-      tradeName: dto.tradeName,
-      cnpj,
-      email: dto.email,
-      phone: dto.phone,
-      addressLine: dto.addressLine,
-      city: dto.city,
-      state: dto.state,
-      postalCode: dto.postalCode,
-      status: 'active',
-    };
-    const user = {
-      id: userId,
-      email: emailLower,
-      passwordHash,
-      fullName: dto.adminFullName,
-      isSuperAdmin: false,
-    };
-    const member = {
-      id: memberId,
-      organizationId: orgId,
-      userId,
-      role: 'admin' as const,
-    };
+    try {
+      const result = await this.prisma.$transaction(async (tx) => {
+        const org = await tx.organization.create({
+          data: {
+            legalName: dto.legalName,
+            tradeName: dto.tradeName,
+            cnpj,
+            email: dto.email,
+            phone: dto.phone,
+            addressLine: dto.addressLine,
+            city: dto.city,
+            state: dto.state,
+            postalCode: dto.postalCode,
+            status: 'active',
+          },
+        });
+        const user = await tx.user.create({
+          data: {
+            email: emailLower,
+            passwordHash,
+            fullName: dto.adminFullName,
+            isSuperAdmin: false,
+          },
+        });
+        await tx.organizationMember.create({
+          data: {
+            organizationId: org.id,
+            userId: user.id,
+            role: 'admin',
+          },
+        });
+        return { org, user };
+      });
 
-    this.prisma.db.organizations.set(orgId, org);
-    this.prisma.db.users.set(userId, user);
-    this.prisma.db.organizationMembers.set(memberId, member);
-
-    const tokens = await this.issueTokens(userId, orgId);
-    return {
-      organization: { id: org.id, tradeName: org.tradeName, cnpj: org.cnpj },
-      user: { id: user.id, email: user.email, fullName: user.fullName },
-      ...tokens,
-    };
+      const tokens = await this.issueTokens(result.user.id, result.org.id);
+      return {
+        organization: { id: result.org.id, tradeName: result.org.tradeName, cnpj: result.org.cnpj },
+        user: { id: result.user.id, email: result.user.email, fullName: result.user.fullName },
+        ...tokens,
+      };
+    } catch (e) {
+      if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002') {
+        throw new ConflictException('Registro duplicado');
+      }
+      throw e;
+    }
   }
 
   async login(dto: LoginDto) {
     const emailLower = dto.email.toLowerCase();
-    let user: Record<string, unknown> | null = null;
-    for (const u of this.prisma.db.users.values()) {
-      if (u.email === emailLower) {
-        user = u;
-        break;
-      }
-    }
+    const user = await this.prisma.user.findUnique({ where: { email: emailLower } });
     if (!user) {
       throw new UnauthorizedException('Credenciais inválidas');
     }
-    const ok = await bcrypt.compare(dto.password, user.passwordHash as string);
+    const ok = await bcrypt.compare(dto.password, user.passwordHash);
     if (!ok) {
       throw new UnauthorizedException('Credenciais inválidas');
     }
 
-    let membership: Record<string, unknown> | null = null;
-    for (const m of this.prisma.db.organizationMembers.values()) {
-      if (m.userId === user.id) {
-        membership = m;
-        break;
-      }
-    }
+    const membership = await this.prisma.organizationMember.findFirst({
+      where: { userId: user.id },
+    });
     if (!membership) {
       throw new UnauthorizedException('Usuário sem organização vinculada');
     }
-    const org = this.prisma.db.organizations.get(membership.organizationId as string);
+    const org = await this.prisma.organization.findUnique({ where: { id: membership.organizationId } });
     if (!org) {
       throw new UnauthorizedException('Organização não encontrada');
     }
@@ -123,7 +117,7 @@ export class AuthService {
       throw new UnauthorizedException('Organização suspensa');
     }
 
-    const tokens = await this.issueTokens(user.id as string, membership.organizationId as string);
+    const tokens = await this.issueTokens(user.id, membership.organizationId);
     return {
       user: { id: user.id, email: user.email, fullName: user.fullName, role: membership.role },
       organization: { id: org.id, tradeName: org.tradeName, status: org.status },

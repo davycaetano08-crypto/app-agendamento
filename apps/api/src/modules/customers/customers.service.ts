@@ -1,5 +1,5 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
-import { randomUUID } from 'crypto';
+import { Prisma } from '../../generated/prisma/client';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { isValidCpfOrCnpj, normalizeCpfCnpj } from '../../common/utils/cpf';
 import { CreateCustomerDto } from './dto/create-customer.dto';
@@ -8,21 +8,24 @@ import { CreateCustomerDto } from './dto/create-customer.dto';
 export class CustomersService {
   constructor(private readonly prisma: PrismaService) {}
 
-  list(organizationId: string) {
-    const items: Record<string, unknown>[] = [];
-    for (const c of this.prisma.db.customers.values()) {
-      if (c.organizationId === organizationId) items.push(this.withAddresses(c));
-    }
-    return items;
+  async list(organizationId: string) {
+    return this.prisma.customer.findMany({
+      where: { organizationId },
+      include: { addresses: true },
+      orderBy: { name: 'asc' },
+    });
   }
 
-  getById(organizationId: string, id: string) {
-    const c = this.prisma.db.customers.get(id);
-    if (!c || c.organizationId !== organizationId) throw new NotFoundException('Cliente não encontrado');
-    return this.withAddresses(c);
+  async getById(organizationId: string, id: string) {
+    const c = await this.prisma.customer.findFirst({
+      where: { id, organizationId },
+      include: { addresses: true },
+    });
+    if (!c) throw new NotFoundException('Cliente não encontrado');
+    return c;
   }
 
-  create(organizationId: string, dto: CreateCustomerDto) {
+  async create(organizationId: string, dto: CreateCustomerDto) {
     const document = normalizeCpfCnpj(dto.document);
     if (!isValidCpfOrCnpj(document)) {
       throw new BadRequestException('CPF/CNPJ inválido');
@@ -31,51 +34,36 @@ export class CustomersService {
     if (document.length !== expectedLen) {
       throw new BadRequestException('Documento não corresponde ao tipo informado');
     }
-
-    for (const c of this.prisma.db.customers.values()) {
-      if (c.organizationId === organizationId && c.document === document) {
+    try {
+      return await this.prisma.customer.create({
+        data: {
+          organizationId,
+          type: dto.type as 'PF' | 'PJ',          name: dto.name,
+          document,
+          phone: dto.phone,
+          notes: dto.notes ?? null,
+          addresses: {
+            create: (dto.addresses ?? []).map((addr) => ({
+              organizationId,
+              label: addr.label ?? null,
+              street: addr.street,
+              number: addr.number,
+              complement: addr.complement ?? null,
+              neighborhood: addr.neighborhood,
+              city: addr.city,
+              state: addr.state,
+              postalCode: addr.postalCode,
+              notes: addr.notes ?? null,
+            })),
+          },
+        },
+        include: { addresses: true },
+      });
+    } catch (e) {
+      if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002') {
         throw new ConflictException('Já existe cliente com este documento nesta organização');
       }
+      throw e;
     }
-
-    const id = randomUUID();
-    const customer = {
-      id,
-      organizationId,
-      type: dto.type,
-      name: dto.name,
-      document,
-      phone: dto.phone,
-      notes: dto.notes ?? null,
-    };
-    this.prisma.db.customers.set(id, customer);
-
-    for (const addr of dto.addresses ?? []) {
-      const addrId = randomUUID();
-      this.prisma.db.customerAddresses.set(addrId, {
-        id: addrId,
-        customerId: id,
-        organizationId,
-        label: addr.label ?? null,
-        street: addr.street,
-        number: addr.number,
-        complement: addr.complement ?? null,
-        neighborhood: addr.neighborhood,
-        city: addr.city,
-        state: addr.state,
-        postalCode: addr.postalCode,
-        notes: addr.notes ?? null,
-      });
-    }
-
-    return this.withAddresses(customer);
-  }
-
-  private withAddresses(customer: Record<string, unknown>) {
-    const addresses: Record<string, unknown>[] = [];
-    for (const a of this.prisma.db.customerAddresses.values()) {
-      if (a.customerId === customer.id) addresses.push(a);
-    }
-    return { ...customer, addresses };
   }
 }

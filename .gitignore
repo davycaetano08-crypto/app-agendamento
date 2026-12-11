@@ -20,6 +20,7 @@ pnpm-debug.log*
 Thumbs.db
 apps/web/dist
 apps/api/dist
+apps/api/src/generated
 workers/notifications/dist
 .package-lock.json
 *.tsbuildinfo

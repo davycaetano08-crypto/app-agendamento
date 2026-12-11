@@ -1,5 +1,4 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
-import { randomUUID } from 'crypto';
 import { PrismaService } from '../../common/prisma/prisma.service';
 import { CreateEmployeeUnavailabilityDto } from './dto/create-employee-unavailability.dto';
 
@@ -12,35 +11,32 @@ function toMinutes(hhmm: string): number {
 export class EmployeeUnavailabilitiesService {
   constructor(private readonly prisma: PrismaService) {}
 
-  list(organizationId: string) {
-    const items: Record<string, unknown>[] = [];
-    for (const u of this.prisma.db.employeeUnavailabilities.values()) {
-      if (u.organizationId === organizationId) items.push(u);
-    }
-    return items;
+  async list(organizationId: string) {
+    return this.prisma.employeeUnavailability.findMany({
+      where: { organizationId },
+      orderBy: [{ date: 'asc' }, { startTime: 'asc' }],
+    });
   }
 
-  getById(organizationId: string, id: string) {
-    const u = this.prisma.db.employeeUnavailabilities.get(id);
-    if (!u || u.organizationId !== organizationId) throw new NotFoundException('Indisponibilidade não encontrada');
+  async getById(organizationId: string, id: string) {
+    const u = await this.prisma.employeeUnavailability.findFirst({ where: { id, organizationId } });
+    if (!u) throw new NotFoundException('Indisponibilidade não encontrada');
     return u;
   }
 
-  create(organizationId: string, dto: CreateEmployeeUnavailabilityDto) {
+  async create(organizationId: string, dto: CreateEmployeeUnavailabilityDto) {
     if (toMinutes(dto.endTime) <= toMinutes(dto.startTime)) {
       throw new BadRequestException('endTime deve ser maior que startTime');
     }
-    const id = randomUUID();
-    const record = {
-      id,
-      organizationId,
-      employeeId: dto.employeeId,
-      date: dto.date,
-      startTime: dto.startTime,
-      endTime: dto.endTime,
-      reason: dto.reason ?? null,
-    };
-    this.prisma.db.employeeUnavailabilities.set(id, record);
-    return record;
+    return this.prisma.employeeUnavailability.create({
+      data: {
+        organizationId,
+        employeeId: dto.employeeId,
+        date: dto.date,
+        startTime: dto.startTime,
+        endTime: dto.endTime,
+        reason: dto.reason ?? null,
+      },
+    });
   }
 }

@@ -10,6 +10,7 @@ export type InMemoryDb = {
   vehicles: Map<string, Record<string, unknown>>;
   serviceTypes: Map<string, Record<string, unknown>>;
   businessHours: Map<string, Record<string, unknown>>;
+  employeeUnavailabilities: Map<string, Record<string, unknown>>;
 };
 
 @Injectable()
@@ -24,6 +25,7 @@ export class PrismaService implements OnModuleInit, OnModuleDestroy {
     vehicles: new Map(),
     serviceTypes: new Map(),
     businessHours: new Map(),
+    employeeUnavailabilities: new Map(),
   };
 
   async onModuleInit() {

@@ -1,22 +1,44 @@
 import { ConflictException, UnauthorizedException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
+import * as bcrypt from 'bcryptjs';
 import { AuthService } from './auth.service';
-import { PrismaService } from '../../common/prisma/prisma.service';
+import type { PrismaService } from '../../common/prisma/prisma.service';
 
-describe('AuthService (in-memory)', () => {
+describe('AuthService (mock prisma)', () => {
   const jwtService = { signAsync: jest.fn().mockResolvedValue('token') } as unknown as JwtService;
-  const prisma = new PrismaService();
+
+  function makePrisma() {
+    return {
+      organization: {
+        findUnique: jest.fn(),
+      },
+      user: {
+        findUnique: jest.fn(),
+      },
+      organizationMember: {
+        findFirst: jest.fn(),
+      },
+      $transaction: jest.fn(),
+    };
+  }
 
   beforeEach(() => {
-    prisma.db.organizations.clear();
-    prisma.db.users.clear();
-    prisma.db.organizationMembers.clear();
-    prisma.db.refreshTokens.clear();
     jest.clearAllMocks();
   });
 
   it('registers organization and admin', async () => {
-    const service = new AuthService(prisma, jwtService);
+    const prisma = makePrisma();
+    prisma.organization.findUnique.mockResolvedValue(null);
+    prisma.user.findUnique.mockResolvedValue(null);
+    prisma.$transaction.mockImplementation(async (cb: (tx: unknown) => Promise<unknown>) => {
+      const tx = {
+        organization: { create: jest.fn().mockResolvedValue({ id: 'org-1', tradeName: 'Empresa', cnpj: '11222333000181' }) },
+        user: { create: jest.fn().mockResolvedValue({ id: 'user-1', email: 'admin@empresa.com', fullName: 'Admin' }) },
+        organizationMember: { create: jest.fn().mockResolvedValue({}) },
+      };
+      return cb(tx);
+    });
+    const service = new AuthService(prisma as unknown as PrismaService, jwtService);
     const res = await service.registerOrganization({
       legalName: 'Empresa LTDA',
       tradeName: 'Empresa',
@@ -36,7 +58,9 @@ describe('AuthService (in-memory)', () => {
   });
 
   it('rejects duplicate cnpj', async () => {
-    const service = new AuthService(prisma, jwtService);
+    const prisma = makePrisma();
+    prisma.organization.findUnique.mockResolvedValue({ id: 'org-x' });
+    const service = new AuthService(prisma as unknown as PrismaService, jwtService);
     const dto = {
       legalName: 'Empresa LTDA',
       tradeName: 'Empresa',
@@ -51,26 +75,31 @@ describe('AuthService (in-memory)', () => {
       adminEmail: 'admin@empresa.com',
       adminPassword: '12345678',
     };
-    await service.registerOrganization(dto);
-    await expect(service.registerOrganization({ ...dto, adminEmail: 'other@empresa.com' })).rejects.toBeInstanceOf(ConflictException);
+    await expect(service.registerOrganization(dto)).rejects.toBeInstanceOf(ConflictException);
   });
 
   it('login fails with wrong password', async () => {
-    const service = new AuthService(prisma, jwtService);
-    await service.registerOrganization({
-      legalName: 'Empresa LTDA',
-      tradeName: 'Empresa',
-      cnpj: '11.222.333/0001-81',
-      email: 'contato@empresa.com',
-      phone: '11999999999',
-      addressLine: 'Rua A, 1',
-      city: 'São Paulo',
-      state: 'SP',
-      postalCode: '01000-000',
-      adminFullName: 'Admin',
-      adminEmail: 'admin@empresa.com',
-      adminPassword: '12345678',
+    const prisma = makePrisma();
+    const hash = await bcrypt.hash('12345678', 4);
+    prisma.user.findUnique.mockResolvedValue({
+      id: 'user-1',
+      email: 'admin@empresa.com',
+      passwordHash: hash,
+      fullName: 'Admin',
     });
-    await expect(service.login({ email: 'admin@empresa.com', password: 'wrongpass' })).rejects.toBeInstanceOf(UnauthorizedException);
+    prisma.organizationMember.findFirst.mockResolvedValue({
+      userId: 'user-1',
+      organizationId: 'org-1',
+      role: 'admin',
+    });
+    prisma.organization.findUnique.mockResolvedValue({
+      id: 'org-1',
+      tradeName: 'Empresa',
+      status: 'active',
+    });
+    const service = new AuthService(prisma as unknown as PrismaService, jwtService);
+    await expect(service.login({ email: 'admin@empresa.com', password: 'wrongpass' })).rejects.toBeInstanceOf(
+      UnauthorizedException,
+    );
   });
 });

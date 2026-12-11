@@ -1,26 +1,32 @@
 import { Injectable, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
-
-export type InMemoryDb = {
-  organizations: Map<string, Record<string, unknown>>;
-  users: Map<string, Record<string, unknown>>;
-  organizationMembers: Map<string, Record<string, unknown>>;
-  refreshTokens: Map<string, Record<string, unknown>>;
-};
+import { PrismaClient } from '../../generated/prisma/client';
+import { PrismaPg } from '@prisma/adapter-pg';
+import { Pool } from 'pg';
 
 @Injectable()
-export class PrismaService implements OnModuleInit, OnModuleDestroy {
-  public db: InMemoryDb = {
-    organizations: new Map(),
-    users: new Map(),
-    organizationMembers: new Map(),
-    refreshTokens: new Map(),
-  };
+export class PrismaService extends PrismaClient implements OnModuleInit, OnModuleDestroy {
+  private readonly pool: Pool;
+
+  constructor() {
+    const connectionString = process.env.DATABASE_URL;
+    if (!connectionString) {
+      throw new Error('DATABASE_URL is not set');
+    }
+    const pool = new Pool({ connectionString });
+    const adapter = new PrismaPg(pool);
+    super({
+      adapter,
+      log: process.env.NODE_ENV === 'development' ? ['warn', 'error'] : ['error'],
+    });
+    this.pool = pool;
+  }
 
   async onModuleInit() {
-    return;
+    await this.$connect();
   }
 
   async onModuleDestroy() {
-    return;
+    await this.$disconnect();
+    await this.pool.end();
   }
 }
